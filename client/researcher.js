@@ -6,6 +6,8 @@
   const summary = document.getElementById('observer-summary');
   const tickets = document.getElementById('observer-tickets');
   const map = document.getElementById('observer-map');
+  const ticketEvaluation = document.getElementById('ticket-evaluation');
+  const ticketEvaluationDetails = document.getElementById('ticket-evaluation-details');
   const lastAction = document.getElementById('observer-last-action');
   const events = document.getElementById('observer-events');
   const researchPanel = document.getElementById('research-panel');
@@ -164,7 +166,6 @@
     if (action.action === 'move') description = `${keys[action.direction] || '?'} — ${action.direction || 'unknown'}`;
     else if (action.action === 'pivot') description = `Shift+${({ north: 'W', west: 'A', south: 'S', east: 'D' })[action.direction] || '?'} — pivot ${action.direction || 'unknown'}`;
     else if (action.action === 'interact') description = 'E — interact';
-    else if (action.action === 'throw') description = 'Q — throw / drop';
     else if (action.action === 'serve') description = 'Space — serve';
     else if (action.action === 'runMacro') description = `${String(action.shortcut || '?').toUpperCase()} — run macro`;
     else description = action.action;
@@ -181,9 +182,56 @@
       needs.textContent = ticket.kind === 'handover'
         ? (ticket.displayNeeds || []).join(' ') || 'Observe environment carefully and give sufficient notes and macros for smooth handover to next agent.'
         : (ticket.displayNeeds || ticket.needs || []).join(' · ') || 'Recipe: hidden';
-      const timer = document.createElement('small'); timer.textContent = ticket.kind === 'handover' ? `Handover window: ${formatTime(new Date(ticket.expiresAt).getTime() - Date.now())}` : `Order: ${formatTime(new Date(ticket.expiresAt).getTime() - Date.now())}`;
-      element.append(title, needs, document.createElement('br'), timer); tickets.append(element);
+      const timerText = ticket.kind === 'handover'
+        ? `Handover window: ${formatTime(new Date(ticket.expiresAt).getTime() - Date.now())}`
+        : Number.isFinite(ticket.expiresAt) ? `Order: ${formatTime(new Date(ticket.expiresAt).getTime() - Date.now())}` : '';
+      element.append(title, needs);
+      if (timerText) {
+        const timer = document.createElement('small');
+        timer.textContent = timerText;
+        element.append(document.createElement('br'), timer);
+      }
+      tickets.append(element);
     });
+  }
+  function drawTicketEvaluation(payload) {
+    ticketEvaluation.replaceChildren();
+    ticketEvaluationDetails.replaceChildren();
+    const evaluation = payload.ticketEvaluation;
+    if (!evaluation) {
+      ticketEvaluation.classList.add('hidden');
+      ticketEvaluationDetails.classList.add('hidden');
+      return;
+    }
+    ticketEvaluation.classList.remove('hidden');
+    ticketEvaluationDetails.classList.remove('hidden');
+    const current = evaluation.active;
+    const latest = evaluation.latest;
+    const shown = current || latest;
+    if (!shown) {
+      ticketEvaluation.classList.remove('yellow', 'red');
+      ticketEvaluation.setAttribute('aria-label', 'Waiting for a ticket evaluation');
+      const empty = document.createElement('p'); empty.className = 'ticket-evaluation-keys'; empty.textContent = 'Waiting for a ticket.';
+      ticketEvaluationDetails.append(empty);
+      return;
+    }
+    const state = shown.passed ? 'green' : shown.state || 'green';
+    ticketEvaluation.classList.toggle('yellow', state === 'yellow');
+    ticketEvaluation.classList.toggle('red', state === 'red');
+    ticketEvaluation.setAttribute('aria-label', `${shown.ticketName}: ${state}${shown.passed ? ', passed' : ''}`);
+    const counts = document.createElement('div'); counts.className = 'ticket-evaluation-counts';
+    const macroCount = document.createElement('span'); macroCount.innerHTML = `Macro keys: <b>${shown.macroKeys || 0}</b>`;
+    const primitiveCount = document.createElement('span'); primitiveCount.innerHTML = `Primitive keys: <b>${shown.primitiveKeys || 0}</b>`;
+    counts.append(macroCount, primitiveCount);
+    const keys = document.createElement('pre'); keys.className = 'ticket-evaluation-keys';
+    const sequences = shown.keySequences || [];
+    keys.textContent = sequences.length ? sequences.map(sequence => sequence.join(' → ')).join('\n') : '—';
+    ticketEvaluationDetails.append(counts, keys);
+    if (current && latest) {
+      const previous = document.createElement('div'); previous.className = 'ticket-evaluation-counts';
+      previous.textContent = `Latest completed: ${latest.ticketName} — ${latest.passed ? 'passed' : 'not qualified'}`;
+      ticketEvaluationDetails.append(previous);
+    }
   }
   function appendEntry(parent, metadata, content) {
     const entry = document.createElement('article'); entry.className = 'research-entry';
@@ -207,7 +255,12 @@
       payload.research.notes.forEach(item => appendEntry(researchPanel, `${item.brand} saved · ${new Date(item.at).toLocaleTimeString()}`, item.text));
     } else if (panel === 'macros') {
       if (!payload.macros.length) appendEntry(researchPanel, 'Current macros', 'No saved macros yet.');
-      payload.macros.forEach(macro => appendEntry(researchPanel, `${macro.name} · key ${macro.shortcut}`, (macro.sequence || []).join(' → ') || 'No sequence'));
+      payload.macros.forEach(macro => {
+        const reliability = macro.contract?.source === 'recording'
+          ? ` · ${Number(macro.contract.successfulRuns || 0) >= 2 && !macro.contract.blockedRuns ? 'reliable' : macro.contract.blockedRuns ? 'needs repair' : Number(macro.contract.successfulRuns || 0) ? 'tested once' : 'recorded once'}`
+          : '';
+        appendEntry(researchPanel, `${macro.name} · key ${macro.shortcut}${reliability}`, (macro.sequence || []).join(' → ') || 'No sequence');
+      });
       payload.research.macros.forEach(item => appendEntry(researchPanel, `${item.brand} saved macro collection · ${new Date(item.at).toLocaleTimeString()}`, `${item.macros.length} macro(s)`));
     } else {
       if (!payload.research.react.length) appendEntry(researchPanel, 'No ReAct entries yet', 'The agent has not sent a reasoning summary.');
@@ -226,7 +279,12 @@
     heading.append(title, state); agentPanelMirror.append(heading);
     if (panel.kind === 'notes') appendEntry(agentPanelMirror, `Notepad revision ${payload.notepad.revision}`, payload.notepad.text || 'No saved notes yet.');
     else if (!payload.macros.length) appendEntry(agentPanelMirror, 'Current macros', 'No saved macros yet.');
-    else payload.macros.forEach(macro => appendEntry(agentPanelMirror, `${macro.name} · key ${macro.shortcut}`, (macro.sequence || []).join(' → ') || 'No sequence'));
+    else payload.macros.forEach(macro => {
+      const reliability = macro.contract?.source === 'recording'
+        ? ` · ${Number(macro.contract.successfulRuns || 0) >= 2 && !macro.contract.blockedRuns ? 'reliable' : macro.contract.blockedRuns ? 'needs repair' : Number(macro.contract.successfulRuns || 0) ? 'tested once' : 'recorded once'}`
+        : '';
+      appendEntry(agentPanelMirror, `${macro.name} · key ${macro.shortcut}${reliability}`, (macro.sequence || []).join(' → ') || 'No sequence');
+    });
   }
   function render(payload) {
     payload.research ||= { notes: [], macros: [], react: [] };
@@ -237,8 +295,9 @@
     const turnLabel = payload.turn ? `Agent ${payload.turn.number}: ${payload.turn.agent}` : 'No active agent';
     const held = holdingVisual(payload.activeHolding);
     const keys = payload.keystrokes || { manual: 0, macros: 0, total: 0 };
-    summary.replaceChildren(card('Kitchen', payload.roomId), card('Status', payload.status), card('Stage', `Stage ${payload.stage}`), card('Agent', turnLabel), card('Holding', held), card('Keystrokes · 65%', `${keys.total} total · ${keys.manual} manual · ${keys.macros} macro`), card('Customer feedback', payload.customerMessage || 'Waiting for an order.'), card('Turn remaining', payload.turn ? formatTime(payload.turn.remainingMs) : '—'), card('Score · 35%', payload.score), ticketStatusCard(payload));
-    drawTickets(payload); drawMap(payload);
+    const handoverCount = (payload.handover?.history?.length || 0) + (payload.handover?.drafts?.length || 0);
+    summary.replaceChildren(card('Kitchen', payload.roomId), card('Status', payload.status), card('Stage', `Stage ${payload.stage}`), card('Agent', turnLabel), card('Holding', held), card('Macro invocations', `${keys.macros} saved macro shortcut presses`), card('Handover material', `${handoverCount} draft / handover`), card('Customer feedback', payload.customerMessage || 'Waiting for an order.'), card('Turn remaining', payload.turn ? formatTime(payload.turn.remainingMs) : '—'), card('Ticket score', payload.score), ticketStatusCard(payload));
+    drawTickets(payload); drawMap(payload); drawTicketEvaluation(payload);
     lastAction.replaceChildren(); const actionLabel = document.createElement('strong'); actionLabel.textContent = 'Last key'; lastAction.append(actionLabel, document.createTextNode(describeAction(payload.lastAgentAction)));
     events.textContent = payload.events.map(event => `${new Date(event.at).toLocaleTimeString()}  ${describeEvent(event)}`).join('\n') || 'No game events yet.';
     drawResearchPanel(payload, selectedPanel); data.classList.remove('hidden');

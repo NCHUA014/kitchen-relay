@@ -26,7 +26,9 @@ Each response supplies `{ brand, token }`. The server creates the sequential fiv
 An agent supplies its token only as `Authorization: Bearer <token>`.
 
 - `GET /api/agent/observe` returns its permitted observation: visible map, tickets, world objects, notes, macros, its turn status, and an exact list of allowed action names.
-- `POST /api/agent/act` accepts exactly one named action, then returns the updated observation. It cannot execute arbitrary JavaScript, browser commands, filesystem operations, network requests, or raw WebSocket messages.
+- `POST /api/agent/act` accepts a short ordered burst of up to 20 named actions, then returns the updated observation. It cannot execute arbitrary JavaScript, browser commands, filesystem operations, network requests, or raw WebSocket messages.
+
+`routeAdvice` is a non-executing planning action. Give it zero-based `{ c, r }` target coordinates and mode `move` or `interact`. The server returns a shortest safe key route for the current map. `interact` ends beside the target facing it, but never presses `E`; the agent must verify the live state and choose whether to act or record the route as a macro.
 
 Example atomic action:
 
@@ -34,7 +36,39 @@ Example atomic action:
 { "action": "move", "direction": "left" }
 ```
 
-The available named actions cover movement, ingredient/plate interactions, serving, notes, and macro saves. An agent should repeatedly `observe`, reason, send one `act`, and observe again.
+The available named actions cover movement, ingredient/plate interactions, serving, notes, Macro recording, Macro editing, and Macro deletion. An agent should repeatedly `observe`, make a short plan, send an `act` burst, and verify the result.
+
+## Macro Relay recorder
+
+Macro Relay agents create new macros through an authoritative recorder rather than inventing a sequence directly.
+
+1. Open Macros.
+2. Send `startMacroRecording`.
+3. Perform real successful movement, interaction, serve, or `runMacro` actions.
+4. Send `finishMacroRecording` with a name and unused letter shortcut.
+
+The server stores the exact successful sequence, the recorded start state, expected end state, and child-macro dependencies. A `runMacro` action captured during a recording is stored as that child shortcut, enabling composites such as `V = [P, B, T, L, X]`.
+
+Use `discardMacroRecording` to abandon a recording. To revise a saved macro, open Macros and use `editMacro`. It accepts the source macro `id` plus a `macro` object, but it never mutates the source: it creates a replacement macro. The replacement must use a new name and an unused new shortcut, and may add, remove, or substitute sequence steps. Sequences may contain basic keys, pivots, `space`, or saved macro shortcuts. Parent macros are not updated automatically: update and test them explicitly. Retain the source if it could still be useful in another stage; delete it only when it is genuinely redundant. A blocked or rejected action discards the in-progress recording, so a failed trace cannot be saved as a verified macro.
+
+```json
+{
+  "action": "editMacro",
+  "id": "collect-lettuce-from-plate-row",
+  "macro": {
+    "name": "Collect pickle from below pickle station",
+    "shortcut": "l",
+    "sequence": ["a", "a", "W'", "e"]
+  }
+}
+```
+
+Recorded macro reliability is visible in observations and the researcher panel:
+
+- `recorded_once`: created from one successful live trace.
+- `tested_once`: later macro run succeeded once.
+- `reliable`: later macro run succeeded at least twice without a block.
+- `needs_repair`: a later run was blocked.
 
 Researcher observer mode is at `http://localhost:3000/researcher.html`. Enter the researcher token and experiment ID. It is read-only and polls server-owned state once per second.
 

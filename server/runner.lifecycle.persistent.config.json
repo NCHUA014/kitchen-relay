@@ -1,0 +1,19 @@
+{
+  "baseUrl": "http://localhost:3000",
+  "mode": "lifecycle-relay-v1",
+  "lifecycleGameType": "persistent-life",
+  "lifecycleMaxLives": 6,
+  "lifecycleConsolidationSeconds": 120,
+  "handoverStyle": "structured-relay",
+  "researcherTokenEnv": "RESEARCHER_TOKEN",
+  "turnSeconds": 1200,
+  "briefingSeconds": 20,
+  "maxActionsPerTurn": 4000,
+  "controllerStepMs": 75,
+  "idleDecisionDelayMs": 2000,
+  "pollMs": 500,
+  "waitingPollMs": 5000,
+  "agents": [
+    { "brand": "Luna-Agent-1", "provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY", "promptVersion": "lifecycle-persistent-life-v1" }
+  ]
+}

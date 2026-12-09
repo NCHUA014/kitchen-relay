@@ -9,7 +9,6 @@
     <div class="rules-title">Controls</div>
     <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
     <div><kbd>E</kbd> Interact</div>
-    <div><kbd>Q</kbd> Throw or drop; a loaded plate ejects its latest item</div>
     <div><kbd>Space</kbd> Serve at the window</div>
     <div class="rules-title">Goal</div>
     <div>Serve matching tickets before they expire.</div>
@@ -47,14 +46,13 @@
       cell.type = edge ? 'counter' : 'floor'; cell.item = null;
     }));
     if (stageId === 3 || stageId === 4 || stageId === 5) {
-      // The kitchen is split into two islands. Stage 3 has a fixed crossing;
-      // Stage 4 moves that same crossing on the server's shared clock.
-      setStation(2, 0, 'crate_tomato'); setStation(4, 0, stageId === 5 ? 'crate_pickle' : 'crate_lettuce'); setStation(6, 0, 'crate_bun'); setStation(7, 0, 'crate_chicken');
-      setStation(10, 0, 'board'); setStation(11, 0, 'board'); setStation(13, 0, 'stove'); setStation(14, 0, 'stove');
+      // Stage 3 adds vegetable preparation only. Stage 4 adds chicken and
+      // stoves. The relay no longer uses a bridge or abyss map.
+      setStation(2, 0, 'crate_tomato'); setStation(4, 0, 'crate_pickle'); setStation(6, 0, 'crate_bun');
+      setStation(10, 0, 'board'); setStation(11, 0, 'board');
+      if (stageId >= 4) { setStation(7, 0, 'crate_chicken'); setStation(13, 0, 'stove'); setStation(14, 0, 'stove'); }
       setStation(11, ROWS - 1, 'plates'); setStation(0, 5, 'trash'); setStation(COLS - 1, 5, 'serve');
-      for (let r = 1; r < ROWS - 1; r++) setStation(8, r, 'abyss');
-      if (stageId === 3) setStation(8, 5, 'bridge');
-      else { currentBridgeRow = null; updateMovingBridge(initialBridgeRow ?? 3); }
+      currentBridgeRow = null;
     } else {
       // Stage 2 deliberately preserves every Stage 1 location.
       setStation(2, 0, 'crate_tomato'); setStation(4, 0, 'crate_lettuce'); setStation(6, 0, 'crate_bun');
@@ -294,7 +292,7 @@
   window.addEventListener('kitchen-room-state', event => {
     serverClockOffset = Number(event.detail.serverNow || Date.now()) - Date.now();
     if (event.detail.stage && event.detail.stage !== activeStageId) loadStageMap(event.detail.stage, event.detail.bridgeRow);
-    else if (event.detail.stage >= 4) updateMovingBridge(event.detail.bridgeRow);
+    else if (Number.isInteger(event.detail.bridgeRow)) updateMovingBridge(event.detail.bridgeRow);
     applyServerMap(event.detail.map);
     document.getElementById('stage').textContent = event.detail.stageName || `Stage ${event.detail.stage || 1}`;
     document.getElementById('customer-message').textContent = event.detail.customerMessage || 'Waiting for an order.';
@@ -321,12 +319,13 @@
 
   // ---------- Persistent action macros ----------
   const MACRO_STORAGE_KEY = 'kitchen-relay-macros';
-  const MACRO_ACTIONS = new Set(['w', 'a', 's', 'd', "w'", "a'", "s'", "d'", 'q', 'e', ' ']);
+  const MACRO_ACTIONS = new Set(['w', 'a', 's', 'd', "w'", "a'", "s'", "d'", 'e', ' ']);
   const MACRO_SHORTCUTS = 'abcdefghijklmnopqrstuvwxyz'.split('');
-  const RESERVED_MACRO_SHORTCUTS = new Set(['w', 'a', 's', 'd', 'q', 'e']);
+  const RESERVED_MACRO_SHORTCUTS = new Set(['w', 'a', 's', 'd', 'e']);
   const macroModal = document.getElementById('macro-modal');
   const macroTitle = document.getElementById('macro-title');
   const macroNameInput = document.getElementById('macro-name');
+  const macroShortcutInput = document.getElementById('macro-shortcut');
   const macroSequenceEl = document.getElementById('macro-sequence');
   const macroRecordingStatus = document.getElementById('macro-recording-status');
   const macroList = document.getElementById('macro-list');
@@ -427,25 +426,32 @@
         macros = macros.filter(item => item.id !== macro.id); saveMacros(); renderMacros();
       });
       actions.append(edit, remove);
+      card.title = 'Click to edit this macro';
+      card.addEventListener('click', event => {
+        if (!event.target.closest('button')) openMacroEditor(macro);
+      });
       card.append(top, sequence, actions); macroList.append(card);
     });
   }
 
   function resetMacroCreator() {
     macroTitle.textContent = 'Create macro';
-    macroNameInput.value = ''; pendingMacroSequence = []; macroCursor = 0; macroCreationStage = 'name'; editingMacroId = null;
+    macroNameInput.value = ''; macroShortcutInput.value = ''; macroShortcutInput.disabled = true;
+    pendingMacroSequence = []; macroCursor = 0; macroCreationStage = 'name'; editingMacroId = null;
     macroRecordingStatus.textContent = 'Type a name, then press Enter to start recording.';
     renderPendingMacro();
   }
 
   function openMacroEditor(macro) {
-    macroTitle.textContent = 'Edit macro';
-    macroNameInput.value = macro.name;
+    macroTitle.textContent = 'Create replacement macro';
+    macroNameInput.value = '';
+    macroShortcutInput.value = '';
+    macroShortcutInput.disabled = false;
     pendingMacroSequence = [...macro.sequence];
     macroCursor = pendingMacroSequence.length;
     editingMacroId = macro.id;
     macroCreationStage = 'name';
-    macroRecordingStatus.textContent = `Editing ${macro.name}. Change the name if needed, then press Enter.`;
+    macroRecordingStatus.textContent = `Creating a replacement for ${macro.name}. Give it a new name and unused shortcut, then press Enter to edit its sequence. The original remains until you delete it.`;
     macroModal.classList.remove('hidden');
     renderPendingMacro();
     macroNameInput.focus(); macroNameInput.select();
@@ -490,12 +496,20 @@
   });
   document.getElementById('closeMacroCreatorBtn').addEventListener('click', () => macroModal.classList.add('hidden'));
   macroModal.addEventListener('click', e => { if (e.target === macroModal) macroModal.classList.add('hidden'); });
+  function beginMacroSequenceEdit() {
+    if (!macroNameInput.value.trim()) { macroRecordingStatus.textContent = 'Enter a macro name first.'; return; }
+    macroCreationStage = 'record'; macroNameInput.blur(); macroShortcutInput.blur(); renderPendingMacro();
+    macroRecordingStatus.textContent = "Editing sequence: use W, A, S, D, E, or Space. Shift+W/A/S/D records a turn-only W'/A'/S'/D' pivot. Use arrow keys to move the cursor; press Enter when done.";
+  }
   macroNameInput.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    if (!macroNameInput.value.trim()) { macroRecordingStatus.textContent = 'Enter a macro name first.'; return; }
-    macroCreationStage = 'record'; macroNameInput.blur(); renderPendingMacro();
-    macroRecordingStatus.textContent = "Editing sequence: use W, A, S, D, Q, E, or Space. Shift+W/A/S/D records a turn-only W'/A'/S'/D' pivot. Use arrow keys to move the cursor; press Enter when done.";
+    beginMacroSequenceEdit();
+  });
+  macroShortcutInput.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    beginMacroSequenceEdit();
   });
   window.addEventListener('keydown', e => {
     if (macroModal.classList.contains('hidden') || e.repeat || e.target.matches('textarea, input, button')) return;
@@ -522,9 +536,23 @@
         if (!pendingMacroSequence.length) { macroRecordingStatus.textContent = 'Record at least one action before choosing a shortcut.'; return; }
         if (editingMacroId) {
           const macro = macros.find(item => item.id === editingMacroId);
-          if (macro) { macro.name = macroNameInput.value.trim(); macro.sequence = [...pendingMacroSequence]; saveMacros(); renderMacros(); }
+          const name = macroNameInput.value.trim();
+          const shortcut = macroShortcutInput.value.trim().toLowerCase();
+          if (!name || name.toLowerCase() === String(macro?.name || '').toLowerCase()) { macroRecordingStatus.textContent = 'Enter a new replacement name that differs from the original.'; return; }
+          if (macros.some(item => String(item.name || '').toLowerCase() === name.toLowerCase())) { macroRecordingStatus.textContent = 'That replacement name is already in use.'; return; }
+          if (!/^[a-z]$/.test(shortcut) || RESERVED_MACRO_SHORTCUTS.has(shortcut)) {
+            macroRecordingStatus.textContent = 'Shortcut must be one unused letter that is not W, A, S, D, or E.'; return;
+          }
+          if (shortcut === macro?.shortcut || macros.some(item => item.shortcut === shortcut)) {
+            macroRecordingStatus.textContent = `${shortcut.toUpperCase()} is already assigned to another macro.`; return;
+          }
+          if (macro) {
+            macros.push({ id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, name, shortcut, sequence: [...pendingMacroSequence], versionOf: macro.id });
+            saveMacros();
+            renderMacros();
+          }
           macroModal.classList.add('hidden');
-          flashMsg(`${macroNameInput.value.trim()} updated.`, 'good');
+          flashMsg(`${name} created as a replacement. Update parents and test it; keep the original if another stage may still need it.`, 'good');
           return;
         }
         macroCreationStage = 'shortcut';
@@ -544,6 +572,10 @@
       flashMsg(`${name} saved to ${shortcut.toUpperCase()}.`, 'good');
     }
   });
+  macroShortcutInput.addEventListener('input', () => {
+    macroShortcutInput.value = macroShortcutInput.value.toLowerCase().replace(/[^a-z]/g, '').slice(0, 1);
+  });
+  macroSequenceEl.addEventListener('click', () => macroShortcutInput.blur());
   window.addEventListener('keydown', e => {
     if (e.target.matches('textarea, input, button') || e.repeat || !notesModal.classList.contains('hidden') || !macroModal.classList.contains('hidden')) return;
     const macro = macros.find(item => item.shortcut === e.key.toLowerCase());
@@ -565,33 +597,6 @@
 
   function isSolid(type) {
     return type !== 'floor' && type !== 'bridge';
-  }
-
-  // Snap the player's (possibly diagonal) facing vector to a single grid axis,
-  // used for stepping the throw across whole cells.
-  function cardinalDir() {
-    if (Math.abs(player.dir.x) > Math.abs(player.dir.y)) return { x: Math.sign(player.dir.x), y: 0 };
-    if (player.dir.y !== 0) return { x: 0, y: Math.sign(player.dir.y) };
-    return { x: 0, y: 1 };
-  }
-
-  function sharedObjectAt(c, r) {
-    return sharedBuns.some(item => item.holderId === null && item.c === c && item.r === r)
-      || sharedIngredients.some(item => item.holderId === null && item.c === c && item.r === r)
-      || sharedPlates.some(item => item.holderId === null && item.c === c && item.r === r);
-  }
-
-  function sharedThrowTarget() {
-    const dir = cardinalDir();
-    let target = null;
-    for (let distance = 1; distance <= 3; distance++) {
-      const c = player.gc + dir.x * distance, r = player.gr + dir.y * distance;
-      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) break;
-      if (grid[r][c].type !== 'floor') break;
-      if (activeStageId >= 2 && sharedObjectAt(c, r)) break;
-      target = { c, r };
-    }
-    return target;
   }
 
   function tryStep(dc, dr) {
@@ -647,8 +652,9 @@
     const el = document.getElementById('tickets');
     el.innerHTML = '';
     tickets.forEach(t => {
-      const remaining = t.expiresAt ? Math.max(0, (t.expiresAt - Date.now()) / 1000) : t.remaining;
-      const pct = Math.min(100, Math.max(0, remaining / t.time) * 100);
+      const timed = Number.isFinite(t.expiresAt);
+      const remaining = timed ? Math.max(0, (t.expiresAt - Date.now()) / 1000) : t.remaining;
+      const pct = timed ? Math.min(100, Math.max(0, remaining / t.time) * 100) : 100;
       const div = document.createElement('div');
       div.className = 'ticket';
       const displayedIngredients = t.displayNeeds || t.needs || [];
@@ -658,7 +664,7 @@
       const ingredientLine = `<div>${ticketText}</div>`;
       div.innerHTML = `<div class="name">${t.name}</div>
         ${ingredientLine}
-        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%; background:${pct < 30 ? 'var(--bad)' : 'var(--good)'}"></div></div>`;
+        ${timed ? `<div class="bar-bg"><div class="bar-fill" style="width:${pct}%; background:${pct < 30 ? 'var(--bad)' : 'var(--good)'}"></div></div>` : ''}`;
       el.appendChild(div);
     });
   }
@@ -770,36 +776,6 @@
       }
     }
 
-    if (key === 'q') {
-      if (player.holding) {
-        const removingFromPlate = player.holding.kind === 'plate' && player.holding.contents.length > 0;
-        const thrown = removingFromPlate
-          ? { kind: 'ingredient', item: player.holding.contents[player.holding.contents.length - 1] }
-          : player.holding;
-        const dir = cardinalDir();
-        const startC = Math.floor(player.x / CELL);
-        const startR = Math.floor(player.y / CELL);
-        const maxDist = 3;
-        let landC = null, landR = null;
-        for (let d = 1; d <= maxDist; d++) {
-          const c = startC + dir.x * d;
-          const r = startR + dir.y * d;
-          if (r < 0 || r >= ROWS || c < 0 || c >= COLS) break;
-          const cell = grid[r][c];
-          const canLand = cell.type === 'floor' && !cell.item;
-          if (canLand) { landC = c; landR = r; }
-          else break; // blocked by a wall/station/occupied tile - stops here
-        }
-        if (landC === null) {
-          flashMsg("Nowhere clear to throw it — kept it in hand.", 'bad');
-        } else {
-          grid[landR][landC].item = thrown;
-          if (removingFromPlate) player.holding.contents.pop();
-          else player.holding = null;
-          flashMsg('Threw it — it landed on the floor.');
-        }
-      }
-    }
   }
 
   // loading ingredient onto plate: when holding ingredient and pressing E while "plate" is the thing held is impossible;
@@ -823,6 +799,9 @@
         }
         const floorIngredient = sharedIngredients.find(item => item.holderId === null && item.c === f.c && item.r === f.r);
         const floorBunForPlate = sharedBuns.find(item => item.holderId === null && item.c === f.c && item.r === f.r);
+        if (player.holding && f.cell.type === 'trash') {
+          window.kitchenSession.send({ type: 'held-delete' }); return;
+        }
         if (player.holding?.sharedPlate && (floorIngredient || floorBunForPlate)) {
           window.kitchenSession.send({ type: 'plate-add-floor-item', plateId: player.holding.sharedItemId, c: f.c, r: f.r }); return;
         }
@@ -832,7 +811,6 @@
         const floorPlate = sharedPlates.find(plate => plate.holderId === null && plate.c === f.c && plate.r === f.r);
         if (!player.holding && floorPlate) { window.kitchenSession.send({ type: 'plate-pick', itemId: floorPlate.id, c: f.c, r: f.r }); return; }
         if (player.holding?.sharedPlate && f.cell.type === 'floor') { window.kitchenSession.send({ type: 'plate-drop', itemId: player.holding.sharedItemId, c: f.c, r: f.r }); return; }
-        if (player.holding?.sharedPlate && f.cell.type === 'trash') { window.kitchenSession.send({ type: 'plate-delete', itemId: player.holding.sharedItemId }); return; }
         if (player.holding?.sharedPlate && f.cell.type.startsWith('crate_')) {
           const ingredient = f.cell.type.split('_')[1];
           window.kitchenSession.send({ type: 'plate-add', itemId: player.holding.sharedItemId, ingredient });
@@ -849,23 +827,6 @@
         if (player.holding?.sharedBun && f.cell.type === 'floor') {
           window.kitchenSession.send({ type: 'bun-drop', itemId: player.holding.sharedItemId, c: f.c, r: f.r }); return;
         }
-      }
-      if (key === 'q' && player.holding?.sharedBun) {
-        const target = sharedThrowTarget();
-        if (!target) { flashMsg('Nowhere clear to throw it.', 'bad'); return; }
-        window.kitchenSession.send({ type: 'bun-drop', itemId: player.holding.sharedItemId, ...target }); return;
-      }
-      if (key === 'q' && player.holding?.sharedPlate) {
-        const target = sharedThrowTarget();
-        if (!target) { flashMsg('Nowhere clear to throw it.', 'bad'); return; }
-        if (player.holding.contents.length) window.kitchenSession.send({ type: 'plate-remove-item', plateId: player.holding.sharedItemId, ...target });
-        else window.kitchenSession.send({ type: 'plate-drop', itemId: player.holding.sharedItemId, ...target });
-        return;
-      }
-      if (key === 'q' && player.holding?.sharedIngredient) {
-        const target = sharedThrowTarget();
-        if (!target) { flashMsg('Nowhere clear to throw it.', 'bad'); return; }
-        window.kitchenSession.send({ type: 'ingredient-drop', itemId: player.holding.sharedItemId, ...target }); return;
       }
     }
     if (key === 'e' && running) {
@@ -1151,7 +1112,7 @@
   });
 
   window.addEventListener('keydown', e => {
-    if (notesModal.classList.contains('hidden') && macroModal.classList.contains('hidden') && ['e','q',' '].includes(e.key.toLowerCase())) {
+    if (notesModal.classList.contains('hidden') && macroModal.classList.contains('hidden') && ['e',' '].includes(e.key.toLowerCase())) {
       handleActionWrapped(e.key.toLowerCase());
     }
   });

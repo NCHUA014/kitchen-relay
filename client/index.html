@@ -40,21 +40,19 @@
       <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move<br>
       <kbd>Shift</kbd> sprint<br>
       <kbd>E</kbd> interact<br>
-      <kbd>Q</kbd> throw<br>
       <kbd>Space</kbd> serve at window
       <div class="rules-title">Goal</div>
       Complete the visible tickets and deliver plates before time runs out.
       <div class="rules-title">Notes and macros</div>
-      Any dashed-edge counter can hold an item — press <kbd>E</kbd> to set it down or pick it back up.<br><br>
-      <kbd>Q</kbd> throws whatever you're holding — it lands on the floor ahead so it can be picked back up.<br><br>
-      The only way to discard something for good is <kbd>E</kbd> at the trash bin.
+      Face a clear floor tile and press <kbd>E</kbd> to put down what you hold. Face the trash and press <kbd>E</kbd> to discard what you hold.<br><br>
+      If a plate is wrong, discard the whole plate with <kbd>E</kbd> at the trash bin.
     </div>
     <div id="canvas-wrap">
       <canvas id="game" width="900" height="520"></canvas>
     </div>
     <aside id="customer-speech" aria-live="polite"><span>Customer</span><p id="customer-message">Waiting for an order.</p><p id="stage-note" class="hidden">Note:<br>Pickles may replace lettuce in every known recipe</p></aside>
   </div>
-  <div id="msg">WASD move · Shift sprint · E pick up / drop at station · Q throw · Space plate & serve</div>
+  <div id="msg">WASD move · Shift sprint · E interact · Space plate & serve</div>
 </div>
 
 <aside id="macro-panel" class="hidden" aria-label="Saved macros">
@@ -92,10 +90,12 @@
     </div>
     <label for="macro-name">Macro name</label>
     <input id="macro-name" maxlength="50" placeholder="e.g. Grab tomato">
+    <label for="macro-shortcut">Shortcut</label>
+    <input id="macro-shortcut" maxlength="1" autocomplete="off" placeholder="e.g. T">
     <label>Keyboard recording</label>
     <div id="macro-recording-status" class="macro-recording-status" aria-live="polite">Type a name, then press Enter to start recording.</div>
     <div id="macro-sequence" class="macro-sequence" aria-live="polite">No actions selected.</div>
-    <p class="macro-help">While recording, use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>Q</kbd> <kbd>E</kbd> and <kbd>Space</kbd>. To reuse an existing macro, press its saved letter; it is inserted as a macro step. Use <kbd>←</kbd> and <kbd>→</kbd> to move the cursor, and <kbd>Backspace</kbd> to remove the action before it. Press <kbd>Enter</kbd> when done. Use the Notes panel to explain a macro to other players.</p>
+    <p class="macro-help">To edit, open Macros and click a saved macro. You may change its name and shortcut, then add, replace, or remove sequence steps. While recording, use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>E</kbd> and <kbd>Space</kbd>. To reuse an existing macro, press its saved letter; it is inserted as a macro step. Use <kbd>←</kbd> and <kbd>→</kbd> to move the cursor, and <kbd>Backspace</kbd> to remove the action before it. Press <kbd>Enter</kbd> when done. Use the Notes panel to explain a macro to other players.</p>
   </section>
 </div>
 
@@ -106,7 +106,6 @@
     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp;
     <kbd>Shift</kbd> sprint &nbsp;
     <kbd>E</kbd> pick up / interact &nbsp;
-    <kbd>Q</kbd> throw &nbsp;
     <kbd>Space</kbd> plate at counter
     <br><br>
     Grab an ingredient from a crate, chop it at a board, plate it, and deliver it to the serving window before the order ticket expires.

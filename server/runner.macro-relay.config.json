@@ -1,0 +1,52 @@
+{
+  "baseUrl": "http://localhost:3000",
+  "mode": "macro-relay-v1",
+  "handoverStyle": "structured-relay",
+  "researcherTokenEnv": "RESEARCHER_TOKEN",
+  "turnSeconds": 600,
+  "turnSecondsByStage": { "1": 720, "2": 600, "3": 1020, "4": 1080 },
+  "handoverSecondsByStage": { "1": 120, "2": 120, "3": 120, "4": 180 },
+  "ticketLifetimeMultiplier": 3,
+  "ticketScheduleByStage": {
+    "1": [
+      { "atSeconds": 0, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 75, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 150, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 225, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 300, "lifetimeSeconds": 0, "recipes": ["random", "random", "random"] }
+    ],
+    "2": [
+      { "atSeconds": 0, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 45, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 90, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 135, "lifetimeSeconds": 0, "recipes": ["Garden Salad"] },
+      { "atSeconds": 180, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 225, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 270, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 315, "lifetimeSeconds": 0, "recipes": ["Vegan Burger"] },
+      { "atSeconds": 360, "lifetimeSeconds": 120, "recipes": ["Garden Salad", "Vegan Burger", "Chicken Burger"] }
+    ]
+  },
+  "guidedTicketPhaseByStage": {
+    "3": { "sequentialTicketLifetimesSeconds": [210, 180, 210] },
+    "4": { "sequentialTicketLifetimesSeconds": [150, 180, 270] }
+  },
+  "ticketArrivalMinSeconds": 45,
+  "ticketArrivalMaxSeconds": 70,
+  "ticketArrivalByStage": { "4": { "minSeconds": 70, "maxSeconds": 70 } },
+  "ticketLifetimeSecondsByStage": {
+    "3": { "Garden Salad": 126, "Vegan Burger": 144, "Chicken Burger": 165 },
+    "4": { "Garden Salad": 150, "Vegan Burger": 180, "Chicken Burger": 270 }
+  },
+  "briefingSeconds": 20,
+  "maxActionsPerTurn": 1500,
+  "controllerStepMs": 75,
+  "idleDecisionDelayMs": 2000,
+  "pollMs": 500,
+  "waitingPollMs": 5000,
+  "agents": [
+    { "brand": "Luna-Agent-1", "provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY", "promptVersion": "macro-relay-v1-agent-1" },
+    { "brand": "Luna-Agent-2", "provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY", "promptVersion": "macro-relay-v1-agent-2" },
+    { "brand": "Luna-Agent-3", "provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY", "promptVersion": "macro-relay-v1-agent-3" }
+  ]
+}
