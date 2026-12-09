@@ -1,6 +1,7 @@
 /* Local controlled-agent runner. It keeps API keys and agent tokens outside the model prompt. */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const configPath = process.argv[2] || path.join(__dirname, 'runner.config.json');
 if (!fs.existsSync(configPath)) throw new Error(`Runner configuration not found: ${configPath}\nCopy runner.config.example.json to runner.config.json and fill in your model settings.`);
@@ -18,6 +19,8 @@ const MAX_BURST_ACTIONS = 30;
 const PRIVATE_MEMORY_MAX_ENTRIES = 10;
 const PRIVATE_MEMORY_MAX_CHARACTERS = 3000;
 const LIFECYCLE_MODE = config.mode === 'lifecycle-relay-v1';
+const OPENAI_API_ROOT = 'https://api.openai.com/v1';
+const OPENAI_AGENTS_BETA_HEADER = 'agents=v1';
 const KITCHEN_CONTROL_KEYS = ['w', 'a', 's', 'd', "w'", "a'", "s'", "d'", 'e', 'space'];
 const SIMPLE_AGENT_ACTIONS = ['openNotepad', 'closeNotepad', 'openMacros', 'closeMacros', 'readyForShift', 'continueStage'];
 const actionObject = (action, properties = {}, required = []) => ({
@@ -300,6 +303,187 @@ async function requestJson(url, options = {}) {
   }
   return body;
 }
+
+function openAIAgentsHeaders(key, extra = {}) {
+  return {
+    Authorization: `Bearer ${key}`,
+    'OpenAI-Beta': OPENAI_AGENTS_BETA_HEADER,
+    ...extra,
+  };
+}
+
+async function throwAgentsResponseError(response, method, url) {
+  const body = await response.json().catch(() => ({}));
+  const error = body?.error;
+  const detail = typeof error === 'string'
+    ? error
+    : error?.message || error?.code || JSON.stringify(body);
+  throw new Error(`${method} ${url} failed (${response.status}): ${detail}`);
+}
+
+function isRootAgentsTurn(event) {
+  return event?.turn?.subagent_id === null || event?.turn?.subagent_id === undefined;
+}
+
+function agentSessionIdFromEvent(event) {
+  return event?.session?.id || event?.session_id || event?.id || null;
+}
+
+async function consumeAgentsEventStream(response, runtime) {
+  if (!response.ok) await throwAgentsResponseError(response, 'GET', response.url);
+  if (!response.body) throw new Error('OpenAI Agents API returned an empty event stream.');
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let sessionId = runtime.openAIAgentSessionId || null;
+  let outputText = '';
+  let rootTurnCompleted = false;
+
+  const handleBlock = block => {
+    const data = block
+      .split(/\r?\n/)
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart())
+      .join('\n');
+    if (!data || data === '[DONE]') return;
+    let event;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return;
+    }
+    sessionId ||= agentSessionIdFromEvent(event);
+    switch (event.type) {
+      case 'agent.session.turn.output_text.delta':
+        outputText += String(event.delta || '');
+        break;
+      case 'agent.session.turn.output_text.done':
+        outputText = String(event.text || outputText);
+        break;
+      case 'error':
+        throw new Error(event.error?.message || 'OpenAI Agents API stream error.');
+      case 'agent.session.failed':
+      case 'agent.session.environment.failed':
+        throw new Error(`OpenAI Agents API session failed: ${event.type}`);
+      case 'agent.session.turn.failed':
+        if (isRootAgentsTurn(event)) throw new Error(`OpenAI Agents API turn failed: ${event.turn?.error?.message || 'unknown error'}`);
+        break;
+      case 'agent.session.turn.cancelled':
+        if (isRootAgentsTurn(event)) throw new Error('OpenAI Agents API root turn was cancelled.');
+        break;
+      case 'agent.session.turn.completed':
+        if (isRootAgentsTurn(event)) rootTurnCompleted = true;
+        break;
+      default:
+        break;
+    }
+  };
+
+  try {
+    while (!rootTurnCompleted) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop();
+      for (const block of blocks) {
+        handleBlock(block);
+        if (rootTurnCompleted) break;
+      }
+      if (done) break;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (!rootTurnCompleted) throw new Error('OpenAI Agents API stream closed before the root turn completed.');
+  if (!sessionId) throw new Error('OpenAI Agents API stream completed without a session id.');
+  if (!outputText.trim()) throw new Error('OpenAI Agents API turn completed without text output.');
+  runtime.openAIAgentSessionId = sessionId;
+  return outputText;
+}
+
+function managedAgentOverrides(agent, stageId) {
+  return {
+    model: agent.model,
+    // The local, versioned manual is the study condition. Passing it here
+    // guarantees that the saved agent uses the latest approved wording even
+    // if dashboard edits have not yet been published.
+    instructions: agentInstructions(stageId),
+    reasoning: agent.reasoning || { effort: 'medium', summary: null },
+    // Replace all saved tools. The game runner is the sole game interface.
+    tools: [],
+    multi_agent: { enabled: false },
+    text: {
+      verbosity: 'low',
+      format: {
+        type: 'json_schema',
+        name: 'kitchen_action_plan',
+        strict: true,
+        schema: KITCHEN_ACTION_PLAN_SCHEMA,
+      },
+    },
+  };
+}
+
+function agentInput(observation, runtime) {
+  return [{
+    role: 'user',
+    content: [{ type: 'input_text', text: JSON.stringify(privateObservation(observation, runtime)) }],
+  }];
+}
+
+async function createManagedAgentSession(agent, observation, runtime) {
+  const key = process.env[agent.apiKeyEnv];
+  assert(key, `Missing ${agent.apiKeyEnv} for ${agent.brand}.`);
+  const url = `${OPENAI_API_ROOT}/agents/sessions`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: openAIAgentsHeaders(key, { 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
+    body: JSON.stringify({
+      agent_id: agent.agentId,
+      agent: managedAgentOverrides(agent, observation.stage?.id),
+      environment: { type: 'none' },
+      review: 'none',
+      input: agentInput(observation, runtime),
+      stream: true,
+      metadata: { kitchen_relay_mode: String(config.mode || 'default').slice(0, 64) },
+    }),
+  });
+  return consumeAgentsEventStream(response, runtime);
+}
+
+async function continueManagedAgentSession(agent, observation, runtime) {
+  const key = process.env[agent.apiKeyEnv];
+  const sessionId = runtime.openAIAgentSessionId;
+  assert(key, `Missing ${agent.apiKeyEnv} for ${agent.brand}.`);
+  assert(sessionId, 'Cannot continue an OpenAI Agents session before it is created.');
+
+  const controller = new AbortController();
+  const streamUrl = `${OPENAI_API_ROOT}/agents/sessions/${encodeURIComponent(sessionId)}/events?stream=true`;
+  const streamResponse = await fetch(streamUrl, {
+    headers: openAIAgentsHeaders(key, { Accept: 'text/event-stream' }),
+    signal: controller.signal,
+  });
+  const streamPromise = consumeAgentsEventStream(streamResponse, runtime);
+  const eventUrl = `${OPENAI_API_ROOT}/agents/sessions/${encodeURIComponent(sessionId)}/events`;
+  try {
+    const submitted = await fetch(eventUrl, {
+      method: 'POST',
+      headers: openAIAgentsHeaders(key, {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      }),
+      body: JSON.stringify({
+        events: [{ type: 'agent.session.input.message', input: agentInput(observation, runtime) }],
+      }),
+    });
+    if (!submitted.ok) await throwAgentsResponseError(submitted, 'POST', eventUrl);
+    return await streamPromise;
+  } finally {
+    controller.abort();
+  }
+}
 function parseModelReply(text) {
   const source = String(text || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   const start = source.indexOf('{');
@@ -557,8 +741,25 @@ async function callOpenAI(agent, observation, runtime) {
   }
   return parsed;
 }
+
+async function callOpenAIAgents(agent, observation, runtime) {
+  const rawReply = runtime.openAIAgentSessionId
+    ? await continueManagedAgentSession(agent, observation, runtime)
+    : await createManagedAgentSession(agent, observation, runtime);
+  let parsed;
+  try {
+    parsed = parseModelReply(rawReply);
+  } catch (error) {
+    error.modelReplyFormatError = true;
+    console.error(`${agent.brand}: managed Agent reply could not be parsed (${error.message}).\n--- full managed Agent reply ---\n${rawReply}\n--- end managed Agent reply ---`);
+    throw error;
+  }
+  return parsed;
+}
+
 async function askModel(agent, observation, runtime) {
   if (agent.provider === 'openai') return callOpenAI(agent, observation, runtime);
+  if (['openai-agents', 'openai_agents'].includes(agent.provider)) return callOpenAIAgents(agent, observation, runtime);
   throw new Error(`Unsupported provider "${agent.provider}". The first runner adapter is OpenAI; add a provider adapter before selecting another provider.`);
 }
 async function observe(token) { return (await requestJson(`${baseUrl}/api/agent/observe`, { headers: { Authorization: `Bearer ${token}` } })).observation; }
@@ -704,6 +905,10 @@ async function runTurn(agent, token, runtime) {
         runtime.panelGuardMessage = null;
         runtime.emptyPlanStreak = 0;
         runtime.emptyPlanGuidance = null;
+        // A fresh/no-transmission life must not retain managed-agent
+        // conversation state. Notes/Macros remain server-owned shared state
+        // and are supplied in the next life’s first observation as usual.
+        runtime.openAIAgentSessionId = null;
       }
       lastLifeNumber = observation.lifecycle.lifeNumber;
     }
@@ -781,7 +986,8 @@ async function main() {
     assert(typeof agent.provider === 'string' && agent.provider, `${agent.brand} needs a provider.`);
     assert(typeof agent.model === 'string' && agent.model, `${agent.brand} needs a model.`);
     assert(typeof agent.apiKeyEnv === 'string' && agent.apiKeyEnv, `${agent.brand} needs apiKeyEnv.`);
-    if (agent.provider === 'openai') assert(process.env[agent.apiKeyEnv], `Missing ${agent.apiKeyEnv} for ${agent.brand}.`);
+    if (['openai', 'openai-agents', 'openai_agents'].includes(agent.provider)) assert(process.env[agent.apiKeyEnv], `Missing ${agent.apiKeyEnv} for ${agent.brand}.`);
+    if (['openai-agents', 'openai_agents'].includes(agent.provider)) assert(typeof agent.agentId === 'string' && /^agent_[A-Za-z0-9_-]+$/.test(agent.agentId), `${agent.brand} needs a valid saved OpenAI agentId.`);
   });
   const created = await requestJson(`${baseUrl}/api/researcher/experiments`, {
     method: 'POST', headers: { 'x-researcher-token': researcherToken, 'Content-Type': 'application/json' },
@@ -791,7 +997,7 @@ async function main() {
   console.log('Waiting for the researcher to click Observe in researcher.html before the relay begins.');
   await Promise.all(config.agents.map(agent => {
     const session = created.agents.find(item => item.brand === agent.brand);
-    return runTurn(agent, session.token, { memory: [], macroKnowledgeSignature: null, responseFormatGuidance: null, panelGuardMessage: null, emptyPlanGuidance: null, emptyPlanStreak: 0 });
+    return runTurn(agent, session.token, { memory: [], macroKnowledgeSignature: null, responseFormatGuidance: null, panelGuardMessage: null, emptyPlanGuidance: null, emptyPlanStreak: 0, openAIAgentSessionId: null });
   }));
   console.log(`Study complete. Read server/runs/${created.environment}/${created.experimentId}/events.jsonl and the per-agent transcripts.`);
 }

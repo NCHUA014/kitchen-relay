@@ -14,6 +14,14 @@
   "pollMs": 500,
   "waitingPollMs": 5000,
   "agents": [
-    { "brand": "Luna-Agent-1", "provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY", "promptVersion": "lifecycle-persistent-life-v1" }
+    {
+      "brand": "Luna-Agent-1",
+      "provider": "openai-agents",
+      "agentId": "agent_6b180b7476588191b61be821ad97ee52",
+      "model": "gpt-6.2-astra",
+      "reasoning": { "effort": "medium", "summary": null },
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "promptVersion": "lifecycle-persistent-life-v1"
+    }
   ]
 }
