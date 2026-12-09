@@ -403,13 +403,11 @@ async function consumeAgentsEventStream(response, runtime) {
   return outputText;
 }
 
-function managedAgentOverrides(agent, stageId) {
+function managedAgentOverrides(agent) {
   return {
     model: agent.model,
-    // The local, versioned manual is the study condition. Passing it here
-    // guarantees that the saved agent uses the latest approved wording even
-    // if dashboard edits have not yet been published.
-    instructions: agentInstructions(stageId),
+    // Gameplay instructions live in the saved Agent configuration. Omitting
+    // instructions here prevents duplicating that manual for each new life.
     reasoning: agent.reasoning || { effort: 'medium', summary: null },
     // Replace all saved tools. The game runner is the sole game interface.
     tools: [],
@@ -442,7 +440,7 @@ async function createManagedAgentSession(agent, observation, runtime) {
     headers: openAIAgentsHeaders(key, { 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
     body: JSON.stringify({
       agent_id: agent.agentId,
-      agent: managedAgentOverrides(agent, observation.stage?.id),
+      agent: managedAgentOverrides(agent),
       environment: { type: 'none' },
       review: 'none',
       input: agentInput(observation, runtime),
